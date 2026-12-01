@@ -87,52 +87,7 @@ jobs:
 
           Compress-Archive -Path "build/bin/Release/*" -DestinationPath "$env:GITHUB_WORKSPACE/llama-cpp-avx-build.zip" -Force
 
-      - name: Install Ninja
-        shell: pwsh
-        run: |
-          choco install ninja -y
-          ninja --version
-          if ($LASTEXITCODE -ne 0) { throw "Ninja installation failed" }
-
-      - name: Install LLVM
-        shell: pwsh
-        run: |
-          choco install llvm --version=22.1.8 -y
-          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
-
-      - name: Configure and build
-        shell: pwsh
-        working-directory: llama.cpp
-        run: |
-          cmake -S . -B build -G "Ninja Multi-Config" `
-            -D CMAKE_TOOLCHAIN_FILE=cmake/x64-windows-llvm.cmake `
-            -DGGML_NATIVE=OFF `
-            -DLLAMA_BUILD_SERVER=ON `
-            -DGGML_RPC=ON `
-            -DGGML_BACKEND_DL=ON `
-            -DGGML_CPU_ALL_VARIANTS=ON `
-            -DGGML_OPENMP=OFF `
-            -DGGML_BLAS=ON `
-            -DGGML_BLAS_VENDOR=OpenBLAS `
-            -DBLAS_INCLUDE_DIRS="$env:RUNNER_TEMP/openblas/include" `
-            -DBLAS_LIBRARIES="$env:RUNNER_TEMP/openblas/lib/openblas.lib" `
-            -DLLAMA_BUILD_BORINGSSL=ON
-
-          if ($LASTEXITCODE -ne 0) { throw "CMake configuration failed" }
-
-          cmake --build build --config Release --parallel $env:NUMBER_OF_PROCESSORS
-
-          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
-
-      - name: Package build
-        shell: pwsh
-        working-directory: llama.cpp
-        run: |
-          Copy-Item "$env:RUNNER_TEMP/openblas/bin/libopenblas.dll" "build/bin/Release/openblas.dll"
-          Copy-Item "$env:RUNNER_TEMP/OpenBLAS.LICENSE.txt" "build/bin/Release/OpenBLAS-LICENSE.txt"
-          Copy-Item LICENSE "build/bin/Release/LICENSE"
-
-          Compress-Archive -Path "build/bin/Release/*" -DestinationPath "$env:GITHUB_WORKSPACE/llama-cpp-avx-build.zip" -Force
+      
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
