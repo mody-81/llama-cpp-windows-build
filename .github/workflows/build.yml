@@ -1,0 +1,92 @@
+name: Build llama.cpp for AVX-compatible CPU
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+
+    env:
+      OPENBLAS_VERSION: 0.3.23
+
+    steps:
+      - name: Checkout official llama.cpp
+        uses: actions/checkout@v6
+        with:
+          repository: ggml-org/llama.cpp
+          path: llama.cpp
+
+      - name: Download OpenBLAS
+        shell: pwsh
+        working-directory: llama.cpp
+        run: |
+          curl.exe -fL -o "$env:RUNNER_TEMP/openblas.zip" "https://github.com/xianyi/OpenBLAS/releases/download/v$env:OPENBLAS_VERSION/OpenBLAS-$env:OPENBLAS_VERSION-x64.zip"
+
+          curl.exe -fL -o "$env:RUNNER_TEMP/OpenBLAS.LICENSE.txt" "https://github.com/xianyi/OpenBLAS/raw/v$env:OPENBLAS_VERSION/LICENSE"
+
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/openblas" | Out-Null
+          tar.exe -xf "$env:RUNNER_TEMP/openblas.zip" -C "$env:RUNNER_TEMP/openblas"
+
+          $vcdir = & vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $versionFile = Join-Path $vcdir 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt'
+          $msvcVersion = (Get-Content $versionFile -Raw).Trim()
+          $lib = Join-Path $vcdir "VC\Tools\MSVC\$msvcVersion\bin\Hostx64\x64\lib.exe"
+
+          & $lib /machine:x64 "/def:$env:RUNNER_TEMP/openblas/lib/libopenblas.def" "/out:$env:RUNNER_TEMP/openblas/lib/openblas.lib" /name:openblas.dll
+
+          if ($LASTEXITCODE -ne 0) { throw "OpenBLAS import library creation failed" }
+
+      - name: Install Ninja
+        run: choco install ninja -y
+
+      - name: Install LLVM
+        shell: pwsh
+        run: |
+          choco install llvm --version=22.1.8 -y
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Configure and build
+        shell: pwsh
+        working-directory: llama.cpp
+        run: |
+          cmake -S . -B build -G "Ninja Multi-Config" `
+            -DCMAKE_TOOLCHAIN_FILE=cmake/x64-windows-llvm.cmake `
+            -DGGML_NATIVE=OFF `
+            -DLLAMA_BUILD_SERVER=ON `
+            -DGGML_RPC=ON `
+            -DGGML_BACKEND_DL=ON `
+            -DGGML_CPU_ALL_VARIANTS=ON `
+            -DGGML_OPENMP=OFF `
+            -DGGML_BLAS=ON `
+            -DGGML_BLAS_VENDOR=OpenBLAS `
+            -DBLAS_INCLUDE_DIRS="$env:RUNNER_TEMP/openblas/include" `
+            -DBLAS_LIBRARIES="$env:RUNNER_TEMP/openblas/lib/openblas.lib" `
+            -DLLAMA_BUILD_BORINGSSL=ON
+
+          if ($LASTEXITCODE -ne 0) { throw "CMake configuration failed" }
+
+          cmake --build build --config Release --parallel $env:NUMBER_OF_PROCESSORS
+
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+
+      - name: Package build
+        shell: pwsh
+        working-directory: llama.cpp
+        run: |
+          Copy-Item "$env:RUNNER_TEMP/openblas/bin/libopenblas.dll" "build/bin/Release/openblas.dll"
+          Copy-Item "$env:RUNNER_TEMP/OpenBLAS.LICENSE.txt" "build/bin/Release/OpenBLAS-LICENSE.txt"
+          Copy-Item LICENSE "build/bin/Release/LICENSE"
+
+          Compress-Archive -Path "build/bin/Release/*" -DestinationPath "$env:GITHUB_WORKSPACE/llama-cpp-avx-build.zip" -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: llama-cpp-avx-compatible-windows
+          path: llama-cpp-avx-build.zip
+          if-no-files-found: error
+          retention-days: 7
